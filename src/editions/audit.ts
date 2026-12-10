@@ -53,7 +53,12 @@ function comparison(actual: Release, expected: Release): Check {
 export function verify(raw: unknown, files: InputFile[]): { verified: boolean; checks: Check[]; rebuilt: Document } {
   const supplied = readDocument(raw);
   const first = supplied.releases[0];
-  const report = inspect(first.sheet.rules, files);
+  // An old sheet must replay from only the originals it sealed. Originals that
+  // reached the desk in a later handoff (including arbitration reversals) are
+  // outside its scope and cannot change what it decided at the time.
+  const known = new Set(first.sheet.sources.map(source => source.name));
+  const scoped = files.filter(file => known.has(file.name));
+  const report = inspect(first.sheet.rules, scoped);
   let rebuilt = { releases: [issue(report, first.sheet.name, first.sheet.minute)] };
   const checks = [comparison(first, rebuilt.releases[0])];
   for (const release of supplied.releases.slice(1)) {

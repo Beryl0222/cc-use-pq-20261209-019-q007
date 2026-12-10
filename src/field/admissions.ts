@@ -1,5 +1,6 @@
 import type { Entry, Register } from "./register.js";
 import { order, type Division, type Lane, type Rules } from "./rules.js";
+import type { Person } from "./persons.js";
 
 export type Seat = {
   number: number;
@@ -18,6 +19,7 @@ export interface DivisionList {
   division: string;
   seats: Seat[];
   reserves: Reserve[];
+  persons: Person[];
   filled: number;
   vacancies: number;
 }
@@ -69,7 +71,7 @@ function take(
   }
 }
 
-export function allocateDivision(rule: Division, entries: Entry[]): DivisionList {
+export function allocateDivision(rule: Division, entries: Entry[], persons: Person[] = []): DivisionList {
   const pools = group(entries, rule.id);
   const direct = pools.get("direct")!;
   const protectedPool = pools.get("protected")!;
@@ -91,19 +93,21 @@ export function allocateDivision(rule: Division, entries: Entry[]): DivisionList
       origin: entry.lane,
       entry,
     }));
-  return buildDivisionList(rule.id, seats, reserves);
+  return buildDivisionList(rule.id, seats, reserves, persons);
 }
 
 export function buildDivisionList(
   division: string,
   seats: Seat[],
   reserves: Reserve[],
+  persons: Person[] = [],
 ): DivisionList {
   const filled = seats.filter(row => row.entry !== null).length;
   return {
     division,
     seats,
     reserves,
+    persons,
     filled,
     vacancies: seats.length - filled,
   };

@@ -50,6 +50,25 @@ export function original(issuer: string, edition: string, rows: unknown[]) {
   return makeFile({ event, issuer, edition }, rows);
 }
 
+export const arbiters = ["Panel", "Ref"];
+
+export const arbiterRules = {
+  ...rules,
+  arbiters,
+};
+
+export function merge(ids: [string, string], minute: number, group = division) {
+  return { kind: "merge", ids, division: group, minute };
+}
+
+export function unmerge(ids: [string, string], minute: number, group = division) {
+  return { kind: "unmerge", ids, division: group, minute };
+}
+
+export function arbitration(issuer: string, edition: string, rows: unknown[]) {
+  return original(issuer, edition, rows);
+}
+
 export function read(name: string, bytes: Buffer, width = bytes.length): InputFile {
   const opened = new FileAdmission(name);
   for (let offset = 0; offset < bytes.length; offset += width) {

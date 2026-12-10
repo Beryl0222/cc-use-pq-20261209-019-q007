@@ -51,6 +51,7 @@ export interface Division {
 export interface Rules {
   event: string;
   issuers: string[];
+  arbiters: string[];
   divisions: Division[];
 }
 
@@ -70,7 +71,7 @@ function unique<K>(rows: K[], keyFn: (row: K) => string, name: string): K[] {
 
 export function readRules(value: unknown): Rules {
   const rules = shape(value, "rules");
-  permitted(rules, ["event", "issuers", "divisions"], "rules");
+  permitted(rules, ["event", "issuers", "arbiters", "divisions"], "rules");
   const divisions = list(rules.divisions, "divisions", 12).map(raw => {
     const row = shape(raw, "division");
     permitted(row, ["id","slots","protectedSlots","inviteSlots","opens","closes"], "division");
@@ -86,9 +87,22 @@ export function readRules(value: unknown): Rules {
       opens, closes: count(row.closes, "closes", opens + 1, MAX_MINUTE),
     };
   });
+  const issuers = unique(list(rules.issuers, "issuers", 50).map(x => token(x, "issuer")), x => x, "issuer");
+  let arbiterInput: unknown[] = [];
+  if (rules.arbiters !== undefined) {
+    if (!Array.isArray(rules.arbiters) || rules.arbiters.length > 50) {
+      throw new Error("arbiters requires a bounded list");
+    }
+    arbiterInput = rules.arbiters;
+  }
+  const arbiters = unique(arbiterInput.map(x => token(x, "arbiter")), x => x, "arbiter");
+  if (arbiters.some(arbiter => issuers.includes(arbiter))) {
+    throw new Error("an issuer cannot also be an arbiter");
+  }
   return {
     event: token(rules.event, "event"),
-    issuers: unique(list(rules.issuers, "issuers", 50).map(x => token(x, "issuer")), x => x, "issuer"),
+    issuers,
+    arbiters,
     divisions: unique(divisions, x => x.id, "division"),
   };
 }

@@ -67,6 +67,7 @@ export async function run(argv: string[]): Promise<number> {
     write({
       report,
       issues: sourceIssues(report.register),
+      arbitration: report.register.arbitration,
       notices: report.draw.map(drawNotice),
     });
     return report.register.ready ? 0 : 2;

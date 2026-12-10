@@ -8,26 +8,30 @@
 
 ## 原件和规则
 
-赛务规则是 JSON 对象，包含 event、issuers 和 divisions。每组独立设置 id、slots、protectedSlots、inviteSlots、opens 和 closes。slots 为 2 至 128 之间的二次幂。受保护与外卡名额之和须小于总席位。报名窗口包含 opens，排除 closes。
+赛务规则是 JSON 对象，包含 event、issuers 和 divisions，可选 arbiters。每组独立设置 id、slots、protectedSlots、inviteSlots、opens 和 closes。slots 为 2 至 128 之间的二次幂。受保护与外卡名额之和须小于总席位。报名窗口包含 opens，排除 closes。arbiters 与 issuers 互不相交；配置了 arbiters 时，每位仲裁方都须有一份可接收的封签原件，否则不能签发。
 
 清单 JSON 的 files 数组每项给出唯一的短标签 name 和相对清单目录的 file 路径。保留标签、原件和清单，以便查回签发时引用的字节。可用 --width 改变读块字节数，默认 65536。每条记录由十进制 UTF-8 字节长度、冒号、JSON 内容与一个逗号组成，记录之间无换行或空格。头为 kind=open、schema=1 和 event、issuer、edition。尾为 kind=close、count 和 body，后者是全部业务记录 JSON 内容字节拼接后的 SHA-256 十六进制摘要。测试的 material.ts 包含合成样本和用 makeFile 生成原件的例子。
 
 报名 kind=enter 的字段为 id、division、version、at、name、lane、rank 和 citation。lane 为 direct、protected 或 invite。普通报名的 citation 是 null，其余通道必须附编号。撤回 kind=withdraw 只有 id、division、version 和 at。当前编号按组和报名人递增，原经办方保有更正权。同一个引用编号不能被另一份报名占用。摘要损坏、尾部截断、来源版本竞争及相同版本的冲突应交给经办人处理，影响正式签发。可明确归因的业务拒绝，例如在截止分钟提交更正，会出现在预览里，其他无争议报名仍可使用。
+
+仲裁原件与报名原件是两条独立的封签流：issuer 属于 arbiters 的文件只能装仲裁记录，issuer 属于 issuers 的文件只能装报名记录，错放记为 misfiled，永远不会被另一张经办台静默接收。报名素材因此保持不可变，原分站仍只更正或撤回自己带出的版本。仲裁记录 kind=merge 或 kind=unmerge，字段为 ids（恰两个报名号）、division 和 minute（经办分钟）。同一次交接重送完全相同的决定是幂等的 duplicate，只生效一次；同一对报名号在同一分钟出现互斥的 merge 与 unmerge 属于冲突版本，双方都记 ambiguous_arbitration 并阻止签发，结论不依赖文件加载顺序。对已合并对重复合并记 merge_repeated，对不存在的合并执行撤回记 unmerge_absent，自己合并自己记 merge_self，这些都是不阻止签发的业务拒绝。合并按连通分量传递，撤回合并只删除该条边并在之后时点重建分量。
 
 ## 签发与递补
 
 | 操作 | 参数与结果 |
 | --- | --- |
 | preview | --rules 与 --sources。查看可签发状态、全部来源、未接收原因、初始分组与对阵。 |
-| trace | --rules、--sources、--entrant 与 --division。查看报名版本、旧原件范围和当前席位或候补位置。 |
+| trace | --rules、--sources、--entrant 与 --division。查看报名版本、旧原件范围、同组别名与合并经过，以及当前席位或候补位置；用任一旧报名号都能查到同一人。 |
 | issue | --rules、--sources、--name、--minute 与 --out。生成一份新的初版档案，输出路径必须不存在。 |
 | withdraw | --chain、--sources、--withdrawals、--name、--minute 与 --out。先按原件复算上一份档案，再签发包含新版本的独立文件。 |
-| verify | --chain 与 --sources。逐份重建档案并报告首个不合的字段路径。 |
+| verify | --chain 与 --sources。逐份重建档案并报告首个不合的字段路径；只按首份档案封入的来源标签取原件，后到的原件不能改写旧档案。 |
 | compare | --chain、--from 与 --to。列出两个签发版本之间的席位人员和对阵变化。 |
-| credits | --chain、--name 与 --division。列出当前已占用席位的来源摘要、记录范围与入围通道。 |
-| original | --chain、--sources、--name、--division 与 --seat。按原件摘要及记录字节范围核对席位对应的报名记录。 |
+| credits | --chain、--name 与 --division。列出当前已占用席位的来源摘要、记录范围、入围通道与同组别名。 |
+| original | --chain、--sources、--name、--division 与 --seat。按原件摘要及记录字节范围核对席位对应的报名记录，并回查该席位所用合并决定的仲裁原件。 |
 
 初版必须等全部组的窗口关闭后签发。各通道按更好的排名、更早的报名分钟、再按编号排序。保护与外卡通道实收人数少于其上限时，剩余名额转给普通通道。尚未填补的普通席位保留空位。对阵位置依编号固定。只有一位参赛者的对阵显示轮空晋级。
+
+仲裁合并在签发截止内按当时仍有效的决定确认哪些报名号属于同一人。同一连通分量只占一个位置：先取保护通道，再取外卡，最后取普通通道的仍有效报名作代表，同一通道沿用排名、报名分钟、编号的现有排序；分量里其余别名的报名保持不变、可继续追查，不另行占席。同人以外的席位与候补按这份代表名单排列。某一别名被撤回后，若另一别名仍有效，重算时该人可能换通道降级或继续保有一份报名。每份档案在 decisions 中冻结签发分钟已知的决定，并在各组 persons 中记录代表与别名；晚于签发分钟到达的决定不进该档案。撤回合并只影响按之后时点重算的名单，旧名单按它当时知道的决定仍可复算。对已并入他人、不持有位置的别名直接发递补撤回会被明确拒绝，提示该人位置由代表报名持有。
 
 递补通知的 JSON 为对象数组，每项包含 division、id、reference 和 minute；整组通知晚于上一份签发，且须在拟签发的分钟前到达。递补先选原通道第一位仍可用的候补，再选普通候补。同一批也要退赛的候补不能在中途上位。无可用人时相应位置空出。新版本保留原有席位号并重新计算受影响对阵。历史档案的摘要是材料核对值，组织方应另行保存最初收到的档案和赛务规则。
 

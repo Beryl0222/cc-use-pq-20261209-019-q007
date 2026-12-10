@@ -1,5 +1,6 @@
 import type { Entry, Outcome, Register, Source } from "../field/register.js";
 import { order, token } from "../field/rules.js";
+import { pairKey, type ArbitrationDecision } from "../field/arbitration.js";
 import type { Evidence } from "../wire/edition-file.js";
 import type { Inspection, Release } from "./snapshot.js";
 
@@ -14,13 +15,17 @@ export interface Trace {
   id: string;
   division: string;
   current: Position | null;
+  representative: string | null;
+  aliases: string[];
   actions: Outcome[];
+  decisions: ArbitrationDecision[];
   priorMaterials: Source[];
 }
 
 function findPriorMaterials(
   sources: Source[],
   actions: Outcome[],
+  decisions: ArbitrationDecision[],
   active?: Entry,
 ): Source[] {
   const materials = new Set<string>();
@@ -29,6 +34,9 @@ function findPriorMaterials(
     if (action.before) {
       materials.add(action.before.name);
     }
+  }
+  for (const decision of decisions) {
+    materials.add(decision.evidence.name);
   }
   if (active) {
     materials.add(active.evidence.name);
@@ -43,9 +51,21 @@ export function trace(report: Inspection, who: unknown, group: unknown): Trace {
   if (!list) {
     throw new Error("unknown division: " + division);
   }
-  const current = list.seats.find(value => value.id === id);
-  const reserve = list.reserves.find(value => value.entry.id === id);
-  const actions = report.register.outcomes.filter(row => row.id === id && row.division === division);
+  const person = list.persons.find(row => row.aliases.includes(id));
+  const aliases = person ? person.aliases : [id];
+  const representative = person?.representative ?? null;
+  const current = list.seats.find(value => value.id === representative);
+  const reserve = list.reserves.find(value => aliases.includes(value.entry.id));
+  const actions = report.register.outcomes
+    .filter(row => row.division === division && aliases.includes(row.id))
+    .sort((a, b) => a.at - b.at || a.version - b.version ||
+      order(a.evidence.name, b.evidence.name) || a.evidence.from - b.evidence.from);
+  const involved = new Set(aliases);
+  const decisions = report.register.decisions
+    .filter(row => row.division === division &&
+      row.ids.some(member => involved.has(member)))
+    .sort((a, b) => a.minute - b.minute ||
+      order(pairKey(a.division, a.ids), pairKey(b.division, b.ids)) || order(a.action, b.action));
   const entry = current?.entry ?? reserve?.entry;
   let position: Position | null = null;
   if (entry) {
@@ -60,8 +80,11 @@ export function trace(report: Inspection, who: unknown, group: unknown): Trace {
     id,
     division,
     current: position,
+    representative,
+    aliases,
     actions,
-    priorMaterials: findPriorMaterials(report.register.sources, actions, entry),
+    decisions,
+    priorMaterials: findPriorMaterials(report.register.sources, actions, decisions, entry),
   };
 }
 
@@ -77,6 +100,13 @@ export function sourceIssues(register: Register) {
       reasons.set(action.status, (reasons.get(action.status) ?? 0) + 1);
     }
   }
+  for (const decision of register.arbitration) {
+    if (decision.status !== "effective" && decision.status !== "duplicate" &&
+        decision.status !== "merge_repeated" && decision.status !== "unmerge_absent" &&
+        decision.status !== "merge_self") {
+      reasons.set(decision.status, (reasons.get(decision.status) ?? 0) + 1);
+    }
+  }
   return [...reasons.entries()]
     .sort(([a], [b]) => order(a, b))
     .map(([reason, count]) => ({ reason, count }));
@@ -89,6 +119,8 @@ export function credits(release: Release, division: unknown) {
     throw new Error("unknown division: " + key);
   }
   const byName = new Map(release.sheet.sources.map(source => [source.name, source]));
+  const personFor = new Map(list.persons.flatMap(person =>
+    person.aliases.map(alias => [alias, person] as const)));
   return list.seats.flatMap(seat => {
     if (seat.entry === null) {
       return [];
@@ -102,6 +134,7 @@ export function credits(release: Release, division: unknown) {
       seat: seat.number,
       origin: seat.origin,
       entrantLane: seat.entry.lane,
+      aliases: personFor.get(seat.id!)?.aliases ?? [seat.id!],
       evidence: seat.entry.evidence,
       originalHash: source.sha256,
       edition: source.edition,

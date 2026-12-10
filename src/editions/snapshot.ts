@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { allocate, type DivisionList } from "../field/admissions.js";
+import { allocateDivision, type DivisionList } from "../field/admissions.js";
+import { decisionsKnownAt, type ArbitrationDecision } from "../field/arbitration.js";
+import { buildPersons } from "../field/persons.js";
 import { replay, type Register } from "../field/register.js";
-import { count, readRules, shape, token, type Rules } from "../field/rules.js";
+import { count, readRules, shape, token, type Division, type Rules } from "../field/rules.js";
 import { buildDraw, type Match } from "./draw.js";
 import { readWithdrawals, reviseLists, type Change, type Withdrawal } from "./withdrawals.js";
 import type { InputFile } from "../wire/edition-file.js";
@@ -22,6 +24,7 @@ export interface Sheet {
   parent: string | null;
   rules: Rules;
   sources: Register["sources"];
+  decisions: ArbitrationDecision[];
   lists: DivisionList[];
   draw: Match[];
   withdrawals: Withdrawal[];
@@ -57,10 +60,24 @@ export function digest(value: unknown): string {
   return createHash("sha256").update(stableJSON(value)).digest("hex");
 }
 
+export function allocatePersons(
+  rules: Rules,
+  register: Register,
+  decisions: readonly ArbitrationDecision[],
+  asOf: number,
+): DivisionList[] {
+  return rules.divisions.map((division: Division) => {
+    const { persons, representatives } = buildPersons(division.id, register.active, decisions, asOf);
+    return allocateDivision(division, representatives, persons);
+  });
+}
+
+const MAX_AS_OF = Number.MAX_SAFE_INTEGER;
+
 export function inspect(rawRules: unknown, files: InputFile[]): Inspection {
   const rules = readRules(rawRules);
   const register = replay(rules, files);
-  const lists = allocate(rules, register);
+  const lists = allocatePersons(rules, register, register.decisions, MAX_AS_OF);
   return {
     rules,
     register,
@@ -86,6 +103,8 @@ export function issue(report: Inspection, name: unknown, at: unknown): Release {
   if (!report.register.ready) {
     throw new Error("source material cannot be issued");
   }
+  const decisions = decisionsKnownAt(report.register.decisions, minute);
+  const lists = allocatePersons(report.rules, report.register, decisions, minute);
   return sealed({
     schema: 1,
     event: report.rules.event,
@@ -94,8 +113,9 @@ export function issue(report: Inspection, name: unknown, at: unknown): Release {
     parent: null,
     rules: report.rules,
     sources: report.register.sources,
-    lists: report.lists,
-    draw: report.draw,
+    decisions,
+    lists,
+    draw: lists.flatMap(buildDraw),
     withdrawals: [],
     changes: [],
   });
@@ -124,6 +144,7 @@ export function revise(
     event: before.event,
     rules: before.rules,
     sources: before.sources,
+    decisions: before.decisions,
     name: edition,
     minute,
     parent: original.digest,

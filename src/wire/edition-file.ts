@@ -16,10 +16,23 @@ interface EntryFields {
   evidence: Evidence;
 }
 
-export type Command = EntryFields & (
+interface ArbitrationFields {
+  division: string;
+  minute: number;
+  evidence: Evidence;
+}
+
+export type Command = (EntryFields & (
   { action: "enter"; name: string; lane: Lane; rank: number; citation: string | null }
   | { action: "withdraw" }
-);
+)) | (ArbitrationFields & (
+  { action: "merge"; ids: [string, string] }
+  | { action: "unmerge"; ids: [string, string] }
+));
+
+export function isArbitration(command: Command): command is Extract<Command, ArbitrationFields> {
+  return command.action === "merge" || command.action === "unmerge";
+}
 
 export interface Header {
   event: string;
@@ -48,8 +61,23 @@ function header(value: Record<string, unknown>): Header {
     edition: token(value.edition, "edition") };
 }
 
+function arbitration(value: Record<string, unknown>, evidence: Evidence, action: "merge" | "unmerge"): Command {
+  const fields = ["kind", "ids", "division", "minute"];
+  permitted(value, fields, action);
+  const division = token(value.division, "division");
+  const minute = count(value.minute, "arbitration minute", 0, 100_000);
+  if (!Array.isArray(value.ids) || value.ids.length !== 2) {
+    throw new Error(action + " requires exactly two entrant numbers");
+  }
+  const ids = value.ids.map(candidate => token(candidate, "entrant")) as [string, string];
+  return { action, ids, division, minute, evidence };
+}
+
 function action(value: Record<string, unknown>, evidence: Evidence): Command {
   const fields = ["kind", "id", "division", "at", "version"];
+  if (value.kind === "merge" || value.kind === "unmerge") {
+    return arbitration(value, evidence, value.kind);
+  }
   const id = token(value.id, "entrant");
   const division = token(value.division, "division");
   const at = count(value.at, "action time", 0, MAX_MINUTE);

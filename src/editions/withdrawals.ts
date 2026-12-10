@@ -59,8 +59,19 @@ function reviseDivision(
 ): DivisionList {
   let seats = list.seats.slice();
   let reserves = list.reserves.slice();
+  const aliasOf = new Map<string, string>();
+  for (const person of list.persons) {
+    for (const alias of person.aliases) {
+      aliasOf.set(alias, person.representative);
+    }
+  }
   const proposed = new Set(rows.map(row => row.id));
   for (const row of rows) {
+    const representative = aliasOf.get(row.id);
+    if (representative && representative !== row.id) {
+      throw new Error("withdrawal targets merged alias " + row.id +
+        "; the person's position is held by " + representative);
+    }
     const current = seats.find(seat => seat.id === row.id);
     if (!current) {
       if (!reserves.some(reserve => reserve.entry.id === row.id)) {
@@ -88,7 +99,7 @@ function reviseDivision(
       replacement: best?.entry.id ?? null,
     });
   }
-  return buildDivisionList(list.division, seats, reindexReserves(reserves));
+  return buildDivisionList(list.division, seats, reindexReserves(reserves), list.persons);
 }
 
 export function reviseLists(
